@@ -13,9 +13,11 @@ const detailPath = "/api/v1/conversations/topic";
 const rosterPath = "/api/v1/conversations/group/members";
 const sendPath = `${detailPath}/messages`;
 
-async function setup() {
+async function setup(conversation: { type: string; parent_conversation_id?: string } = {
+	type: "GROUP", parent_conversation_id: "group",
+}) {
 	const requests: { path: string; token: string | null; body: any }[] = [];
-	const reply = { conversationId: "group", content: "@张三 看一下" };
+	const reply = { conversationId: conversation.parent_conversation_id ?? "topic", content: "@张三 看一下" };
 	let fail: ((path: string) => Promise<void>) | undefined;
 	const http = new CwsHttpClient({
 		baseUrl: "https://fake.invalid",
@@ -28,7 +30,7 @@ async function setup() {
 			await fail?.(path);
 			let data: object;
 			switch (path) {
-				case detailPath: data = { type: "group", parent_conversation_id: "group" }; break;
+				case detailPath: data = conversation; break;
 				case rosterPath: data = token === "Bearer other" ? members : []; break;
 				case sendPath: data = { id: "out" }; break;
 				default: throw new Error(`Unexpected request ${path}`);
@@ -42,7 +44,8 @@ async function setup() {
 		return new CwsAgentBridge({ http, orgConfigs: [{ org_id: "default" }, { org_id: "other" }] });
 	}, http);
 	bridge.onInbound(async () => ({ ok: true, runtimeSession: "session" }));
-	const msg = { conversationId: "group", messageId: "in", text: "hi", endpoint: "group|thread:topic" };
+	const endpoint = conversation.parent_conversation_id ? "group|thread:topic" : "topic";
+	const msg = { conversationId: reply.conversationId, messageId: "in", text: "hi", endpoint };
 	await deliver({ ...msg, orgId: "default", conversationId: "other-conversation" }, "other-conversation");
 	await deliver({ ...msg, orgId: "other" }, msg.endpoint);
 	return {
@@ -74,6 +77,19 @@ it("sends plain text with no additional requests or mention fields", async () =>
 		client_msg_id: expect.any(String), type: "AGENT_TEXT",
 		content: { content_type: "text", body: { text: "hello" }, attachments: [] },
 	});
+});
+
+it.each([
+	{ type: "DM" },
+	{ type: "DM", parent_conversation_id: "group" },
+])("skips the roster for $type with parent $parent_conversation_id", async (conversation) => {
+	const app = await setup(conversation);
+	await app.send("@张三");
+	expect(app.requests.map(({ path }) => path)).toEqual([detailPath, sendPath]);
+	await app.send("@张三");
+	expect(app.requests.map(({ path }) => path)).toEqual([detailPath, sendPath, sendPath]);
+	expect(app.sends().map((body) => body.content.body.text)).toEqual(["@张三", "@张三"]);
+	expect(app.sends().every((body) => !("mentions" in body))).toBe(true);
 });
 
 it.each<[string, string[]]>([
