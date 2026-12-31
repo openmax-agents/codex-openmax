@@ -15,9 +15,11 @@ const sendPath = `${detailPath}/messages`;
 
 async function setup(conversation: { type: string; parent_conversation_id?: string } = {
 	type: "GROUP", parent_conversation_id: "group",
-}) {
+}, conversationId = "topic") {
+	const conversationPath = `/api/v1/conversations/${conversationId}`;
+	const messagePath = `${conversationPath}/messages`;
 	const requests: { path: string; token: string | null; body: any }[] = [];
-	const reply = { conversationId: conversation.parent_conversation_id ?? "topic", content: "@张三 看一下" };
+	const reply = { conversationId: conversation.parent_conversation_id ?? conversationId, content: "@张三 看一下" };
 	let fail: ((path: string) => Promise<void>) | undefined;
 	const http = new CwsHttpClient({
 		baseUrl: "https://fake.invalid",
@@ -30,9 +32,9 @@ async function setup(conversation: { type: string; parent_conversation_id?: stri
 			await fail?.(path);
 			let data: object;
 			switch (path) {
-				case detailPath: data = conversation; break;
+				case conversationPath: data = conversation; break;
 				case rosterPath: data = token === "Bearer other" ? members : []; break;
-				case sendPath: data = { id: "out" }; break;
+				case messagePath: data = { id: "out" }; break;
 				default: throw new Error(`Unexpected request ${path}`);
 			}
 			return Response.json({ data, request_id: "fake-request" });
@@ -44,7 +46,8 @@ async function setup(conversation: { type: string; parent_conversation_id?: stri
 		return new CwsAgentBridge({ http, orgConfigs: [{ org_id: "default" }, { org_id: "other" }] });
 	}, http);
 	bridge.onInbound(async () => ({ ok: true, runtimeSession: "session" }));
-	const endpoint = conversation.parent_conversation_id ? "group|thread:topic" : "topic";
+	const endpoint = conversation.parent_conversation_id
+		? `${conversation.parent_conversation_id}|thread:${conversationId}` : conversationId;
 	const msg = { conversationId: reply.conversationId, messageId: "in", text: "hi", endpoint };
 	await deliver({ ...msg, orgId: "default", conversationId: "other-conversation" }, "other-conversation");
 	await deliver({ ...msg, orgId: "other" }, msg.endpoint);
@@ -52,21 +55,26 @@ async function setup(conversation: { type: string; parent_conversation_id?: stri
 		requests,
 		send: (content = reply.content) => bridge.send({ ...reply, content }),
 		failWith: (fn?: typeof fail) => { fail = fn; },
-		sends: () => requests.filter(({ path }) => path === sendPath).map(({ body }) => body),
+		sends: () => requests.filter(({ path }) => path === messagePath).map(({ body }) => body),
 	};
 }
 
 afterEach(() => vi.useRealTimers());
 
-it("uses the sending organization's parent roster and emits top-level mentions", async () => {
-	const app = await setup();
+it.each([
+	{ conversationId: "group", conversation: { type: "GROUP" } },
+	{ conversationId: "topic", conversation: { type: "GROUP", parent_conversation_id: "group" } },
+])("emits top-level mentions in $conversationId using the sending organization's group roster", async ({ conversationId, conversation }) => {
+	const app = await setup(conversation, conversationId);
+	const conversationPath = `/api/v1/conversations/${conversationId}`;
+	const messagePath = `${conversationPath}/messages`;
 	expect(await app.send()).toEqual({ ok: true, messageId: "out" });
 	expect(app.requests.map(({ path, token }) => [path, token])).toEqual([
-		[detailPath, "Bearer other"], [rosterPath, "Bearer other"], [sendPath, "Bearer other"],
+		[conversationPath, "Bearer other"], [rosterPath, "Bearer other"], [messagePath, "Bearer other"],
 	]);
 	expect(app.sends()[0].mentions).toEqual(mention("zhang"));
 	await app.send();
-	expect(app.requests.map(({ path }) => path)).toEqual([detailPath, rosterPath, sendPath, sendPath]);
+	expect(app.requests.map(({ path }) => path)).toEqual([conversationPath, rosterPath, messagePath, messagePath]);
 });
 
 it("sends plain text with no additional requests or mention fields", async () => {
