@@ -100,18 +100,17 @@ before sending a report. An empty server policy is seeded with local values. Edi
 during the initial read are applied on top of the resulting policy.
 
 After that first read, web edits take effect locally and are reported as a complete policy about
-one second after the first edit in a batch. A single queue sends reports and reconciles every five
+one second after the first edit in a batch. One queue per org sends reports and reconciles every five
 minutes. Pending edits are reported before the adapter can adopt a newer server snapshot. If an edit
 arrives during a report, the adapter sends the latest policy in the next report. Failed reads and
 reports retry with exponential backoff up to five minutes. Message handling continues during retries.
 
-When there are no pending edits, reconcile adopts a changed server snapshot, reports a changed local
-policy if the server is unchanged, or leaves matching policies alone. A restart reads the stored
-server policy again.
+When there are no pending edits, reconcile adopts a changed server snapshot or leaves matching
+policies alone. A restart reads the stored server policy again.
 
-The
-adapter has no config-file watcher and cannot tell a fresh human edit from a stale read, so
-making a local edit win is an explicit act:
+Editing the `access` block in `config.json` does not change a *running* agent: the adapter does not
+watch the file, and its next config write replaces the edit. Restarting does not help either, because
+a fresh process adopts the policy stored on the server. To make a local edit win, run:
 
 ```bash
 codex-openmax report-policy
