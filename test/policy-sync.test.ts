@@ -671,6 +671,34 @@ describe("reporting policy edits", () => {
 		expect(await server.read()).toMatchObject({ ...storedPolicy, dm_policy: "open" });
 	});
 
+	it("reports the web edit that arrives during a reconcile read of a newer server policy", async () => {
+		vi.useFakeTimers();
+		const server = fakePolicyServer(storedPolicy);
+		const config = setup();
+		const sync = startPolicySync(server, config);
+		await sync.reconcile();
+		// Another writer updates the server before the held reconcile read returns.
+		await server.http.putForOrg("org_1", REPORT_PATH, { ...storedPolicy, dm_policy: "allowlist" });
+		const blocked = deferred();
+		server.beforeRead = () => blocked.pending;
+		try {
+			const periodic = sync.reconcile();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(server.requests.at(-1)).toBe("GET");
+			await sync.edit("dm_policy", { policy: "open" });
+			blocked.resolve();
+			await periodic;
+			expect(config.reloadedOrg().access.dmPolicy).toBe("open");
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(server.reports).toHaveLength(2);
+			expect(server.reports[1].dm_policy).toBe("open");
+			expect(await server.read()).toMatchObject({ dm_policy: "open" });
+		} finally {
+			blocked.resolve();
+			sync.stop();
+		}
+	});
+
 	it("backs off to the reconcile interval when reads succeed but seeding keeps failing", async () => {
 		vi.useFakeTimers();
 		const server = fakePolicyServer();
