@@ -180,6 +180,7 @@ async function cmdStart(): Promise<void> {
 				},
 				reporters: { metrics: false },
 			}),
+		http,
 	);
 	const handle = await main(bridge);
 	log(`[codex-openmax] online — adapter on :${handle.port}, orgs=${activeOrgs.map((o) => o.org_id).join(",")}`);
