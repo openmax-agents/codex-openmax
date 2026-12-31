@@ -19,12 +19,8 @@ import { buildConfigProvider, type ConfigProvider, type Logger } from "./runtime
 import { makeSyncSelf } from "./owner-sync.js";
 import { handleConfigEvent } from "./config-events.js";
 import { everyMs } from "./scheduler.js";
-import { makeReconcilePolicy, startPeriodicOrgSync, type HttpPolicy } from "./policy-sync.js";
+import { makeReconcilePolicy, ORG_SYNC_INTERVAL_MS, startPeriodicOrgSync, type HttpPolicy } from "./policy-sync.js";
 import { resolveVersionCheckSchedule, makeVersionCheck } from "./version-check.js";
-
-// Owner re-sync cadence for long-lived connections (the SDK only hydrates self at
-// connect time). 5 min mirrors the zylos OWNER_SYNC_INTERVAL_MS.
-const OWNER_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 
 function usage(): never {
 	console.error(`usage:
@@ -219,7 +215,7 @@ async function cmdStart(): Promise<void> {
 	// (1) Owner re-sync + policy reconcile — cover long-lived connections the connect-time
 	// barrier can't. The policy tick uses the same queue as event reports and retries.
 	disposers.push(
-		startPeriodicOrgSync(OWNER_SYNC_INTERVAL_MS, {
+		startPeriodicOrgSync(ORG_SYNC_INTERVAL_MS, {
 			enabledOrgs: () => provider.enabledOrgs(),
 			syncSelf,
 			reconcilePolicy,

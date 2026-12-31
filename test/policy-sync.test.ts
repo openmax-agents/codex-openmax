@@ -566,7 +566,7 @@ function deferred() {
 	return { pending, resolve };
 }
 
-describe("event policy reporting (wsb#1125 §16.3)", () => {
+describe("reporting policy edits", () => {
 	it("reports the first edit after seeding, before the first periodic tick, and remembers the read-back timestamp", async () => {
 		vi.useFakeTimers();
 		const server = fakePolicyServer();
@@ -669,6 +669,30 @@ describe("event policy reporting (wsb#1125 §16.3)", () => {
 		expect(server.attempts).toHaveLength(2);
 		expect(server.reports).toHaveLength(1);
 		expect(await server.read()).toMatchObject({ ...storedPolicy, dm_policy: "open" });
+	});
+
+	it("backs off to the reconcile interval when reads succeed but seeding keeps failing", async () => {
+		vi.useFakeTimers();
+		const server = fakePolicyServer();
+		const sync = startPolicySync(server, setup());
+		const attempts: number[] = [];
+		server.beforeReport = async () => {
+			attempts.push(Date.now());
+			throw httpError(503, "reported policy unavailable");
+		};
+		try {
+			expect(await sync.reconcile()).toBe("push-failed");
+			for (const gap of [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]) {
+				const count = attempts.length;
+				await vi.advanceTimersByTimeAsync(gap * 1_000 - 1);
+				expect(attempts).toHaveLength(count);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(attempts).toHaveLength(count + 1);
+				expect(attempts[count] - attempts[count - 1]).toBe(gap * 1_000);
+			}
+		} finally {
+			sync.stop();
+		}
 	});
 
 	it.each([true, false])("reports the latest edit after the in-flight write settles (success=%s)", async (succeeds) => {

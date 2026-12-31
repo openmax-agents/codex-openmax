@@ -342,7 +342,7 @@ interface OrgPolicySync {
 }
 
 const EDIT_BATCH_MS = 1_000;
-const MAX_RETRY_MS = 8_000;
+export const ORG_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 
 export function makeReconcilePolicy(http: HttpPolicy, provider: ConfigProvider, log: Logger) {
 	const orgs = new Map<string, OrgPolicySync>();
@@ -391,7 +391,7 @@ export function makeReconcilePolicy(http: HttpPolicy, provider: ConfigProvider, 
 
 	function scheduleRetry(org: OrgConfig, sync: OrgPolicySync): void {
 		schedule(org, sync, sync.retryDelay, false);
-		sync.retryDelay = Math.min(sync.retryDelay * 2, MAX_RETRY_MS);
+		sync.retryDelay = Math.min(sync.retryDelay * 2, ORG_SYNC_INTERVAL_MS);
 	}
 
 	function applyAccessChange(org: OrgConfig, change: ApplyAccessChange): void {
@@ -405,6 +405,7 @@ export function makeReconcilePolicy(http: HttpPolicy, provider: ConfigProvider, 
 			sync.bufferedEdits.push(change);
 		}
 		sync.revision++;
+		sync.retryDelay = EDIT_BATCH_MS;
 		schedule(org, sync, EDIT_BATCH_MS, true);
 	}
 
@@ -514,7 +515,7 @@ export function makeReconcilePolicy(http: HttpPolicy, provider: ConfigProvider, 
 			return push(org, sync, memberId, "pushed");
 		};
 		if (sync.marker && pending()) return reportEdits();
-		if (sync.marker && editsOnly) return "noop";
+		if (sync.marker && (editsOnly || (sync.timer && Date.now() < sync.reportAfter))) return "noop";
 
 		const snapshot = await read(org.org_id, memberId);
 		if (stopped) return "noop";
@@ -522,7 +523,6 @@ export function makeReconcilePolicy(http: HttpPolicy, provider: ConfigProvider, 
 			scheduleRetry(org, sync);
 			return "skipped:get-failed";
 		}
-		sync.retryDelay = EDIT_BATCH_MS;
 
 		// An edit can land during a periodic GET. Keep the live policy and report it.
 		if (sync.marker && pending()) return reportEdits();
@@ -539,11 +539,15 @@ export function makeReconcilePolicy(http: HttpPolicy, provider: ConfigProvider, 
 				log.info?.(`[${org.org_id}] policy applied: dm=${adopted.dmPolicy} scope=${adopted.groupPolicy} groups=${Object.keys(adopted.groups || {}).length}`);
 			}
 			if (pending()) return reportEdits();
-			if (serverHasRow) return "adopted";
+			if (serverHasRow) {
+				sync.retryDelay = EDIT_BATCH_MS;
+				return "adopted";
+			}
 		}
 
 		if (!serverHasRow) return push(org, sync, memberId, "seeded");
 		if (accessFingerprint(org.access) !== sync.marker.fp) return push(org, sync, memberId, "pushed");
+		sync.retryDelay = EDIT_BATCH_MS;
 		return "noop";
 	}
 
